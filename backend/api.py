@@ -1,6 +1,9 @@
 from dotenv import load_dotenv
 load_dotenv()
 
+import sentry_sdk
+from sentry_sdk.integrations.fastapi import FastApiIntegration
+
 from fastapi import FastAPI, Request, HTTPException, Response, Depends, APIRouter, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -270,6 +273,16 @@ async def lifespan(app: FastAPI):
         logger.error(f"Error during application startup: {e}")
         raise
 
+# Sentry: init before app (minimal config per Sentry docs for FastAPI)
+_SENTRY_DSN_DEFAULT = "https://1413159d112c20186fb91d281afe7136@o4510849162412032.ingest.de.sentry.io/4510849256456272"
+_sentry_dsn = os.environ.get("SENTRY_DSN") or _SENTRY_DSN_DEFAULT
+sentry_sdk.init(
+    dsn=_sentry_dsn,
+    integrations=[FastApiIntegration()],
+    send_default_pii=True,
+)
+logger.info("Sentry initialized (error reporting enabled)")
+
 app = FastAPI(
     lifespan=lifespan,
     swagger_ui_parameters={
@@ -449,6 +462,14 @@ async def health_check():
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "instance_id": instance_id,
     }
+
+
+@api_router.get("/sentry-debug", summary="Sentry Debug", operation_id="sentry_debug", tags=["system"])
+async def trigger_error():
+    """Trigger a division by zero to verify Sentry. Remove or restrict in production."""
+    division_by_zero = 1 / 0  # noqa: F841
+    return {"ok": True}
+
 
 @api_router.post("/prewarm", summary="Prewarm User Caches", operation_id="prewarm_user", tags=["system"])
 async def prewarm_user_caches(user_id: str = Depends(verify_and_get_user_id_from_jwt)):
@@ -709,5 +730,5 @@ if __name__ == "__main__":
         port=8000,
         workers=workers,
         loop="asyncio",
-        reload=False if is_dev_env else False
+        reload=reload
     )

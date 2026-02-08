@@ -39,6 +39,8 @@ class AuthConfigService:
         custom_auth_config: Optional[Dict[str, str]] = None,
         use_custom_auth: bool = False
     ) -> AuthConfig:
+        if not self.client:
+            raise ValueError("Composio client not initialized (check COMPOSIO_API_KEY)")
         try:
             logger.debug(f"Creating auth config for toolkit: {toolkit_slug}")
             logger.debug(f"Initiation fields: {initiation_fields}")

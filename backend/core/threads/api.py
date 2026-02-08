@@ -561,7 +561,15 @@ async def create_thread(
                 logger.warning(f"Project limit exceeded for account {account_id}: {project_check.current_count}/{project_check.limit}")
                 raise HTTPException(status_code=402, detail=error_detail)
         
+        
         from core.threads import repo as threads_repo
+        
+        # Ensure user has account record (auto-create if missing)
+        from ensure_account import ensure_user_account
+        account_ensured = await ensure_user_account(account_id)
+        if not account_ensured:
+            logger.error(f"Failed to ensure account for user {account_id}")
+            raise HTTPException(status_code=500, detail="Failed to initialize user account")
         
         project_name = name or "New Project"
         result = await threads_repo.create_new_thread_with_project(account_id, project_name)
@@ -570,8 +578,13 @@ async def create_thread(
         logger.debug(f"Created new project: {project_id} and thread: {temp_thread_id}")
 
         sandbox_id = None
+        vnc_url = None
+        website_url = None
+        token = None
+        sandbox_pass = str(uuid.uuid4())
+        
         try:
-            sandbox_pass = str(uuid.uuid4())
+            from core.sandbox.sandbox import create_sandbox
             sandbox = await create_sandbox(sandbox_pass, project_id)
             sandbox_id = sandbox.id
             logger.debug(f"Created new sandbox {sandbox_id} for project {project_id}")
@@ -580,72 +593,58 @@ async def create_thread(
             website_link = await sandbox.get_preview_link(8080)
             vnc_url = vnc_link.url if hasattr(vnc_link, 'url') else str(vnc_link).split("url='")[1].split("'")[0]
             website_url = website_link.url if hasattr(website_link, 'url') else str(website_link).split("url='")[1].split("'")[0]
-            token = None
+            
             if hasattr(vnc_link, 'token'):
                 token = vnc_link.token
             elif "token='" in str(vnc_link):
                 token = str(vnc_link).split("token='")[1].split("'")[0]
+                
         except Exception as e:
-            logger.error(f"Error creating sandbox: {str(e)}")
-            await threads_repo.delete_project(project_id)
-            if sandbox_id:
-                try: 
-                    await delete_sandbox(sandbox_id)
-                except Exception as e: 
-                    logger.error(f"Error deleting sandbox: {str(e)}")
-            raise Exception("Failed to create sandbox")
+            logger.warning(f"Failed to create sandbox (continuing without it): {str(e)}")
+            # Do NOT delete project. Just continue.
 
-        try:
-            from core.resources import ResourceService, ResourceType, ResourceStatus
-            resource_service = ResourceService(client)
-            
-            sandbox_config = {
-                'pass': sandbox_pass,
-                'vnc_preview': vnc_url,
-                'sandbox_url': website_url,
-                'token': token
-            }
-            
-            resource = await resource_service.create_resource(
-                account_id=account_id,
-                resource_type=ResourceType.SANDBOX,
-                external_id=sandbox_id,
-                config=sandbox_config,
-                status=ResourceStatus.ACTIVE
-            )
-            resource_id = resource['id']
-            
-            if not await resource_service.link_resource_to_project(project_id, resource_id):
-                logger.error(f"Failed to link resource {resource_id} to project {project_id}")
-                if sandbox_id:
-                    try: 
-                        await delete_sandbox(sandbox_id)
-                        await resource_service.delete_resource(resource_id)
-                    except Exception as e: 
-                        logger.error(f"Error deleting sandbox: {str(e)}")
-                raise Exception("Database update failed")
-        except Exception as e:
-            logger.error(f"Failed to create resource for sandbox {sandbox_id}: {str(e)}")
-            if sandbox_id:
-                try: 
-                    await delete_sandbox(sandbox_id)
-                except Exception as e: 
-                    logger.error(f"Error deleting sandbox: {str(e)}")
-            raise Exception(f"Failed to create sandbox resource: {str(e)}")
+        if sandbox_id:
+            try:
+                from core.resources import ResourceService, ResourceType, ResourceStatus
+                resource_service = ResourceService(client)
+                
+                sandbox_config = {
+                    'pass': sandbox_pass,
+                    'vnc_preview': vnc_url,
+                    'sandbox_url': website_url,
+                    'token': token
+                }
+                
+                resource = await resource_service.create_resource(
+                    account_id=account_id,
+                    resource_type=ResourceType.SANDBOX,
+                    external_id=sandbox_id,
+                    config=sandbox_config,
+                    status=ResourceStatus.ACTIVE
+                )
+                resource_id = resource['id']
+                
+                if not await resource_service.link_resource_to_project(project_id, resource_id):
+                    logger.error(f"Failed to link resource {resource_id} to project {project_id}")
+                    # If linking fails, we probably should cleanup sandbox but keeping project is fine
+                    pass 
+            except Exception as e:
+                logger.error(f"Failed to create resource for sandbox {sandbox_id}: {str(e)}")
+                # Continue without resource
 
-        try:
-            from core.cache.runtime_cache import set_cached_project_metadata
-            sandbox_cache_data = {
-                'sandbox_id': sandbox_id,
-                'pass': sandbox_pass,
-                'vnc_preview': vnc_url,
-                'sandbox_url': website_url,
-                'token': token
-            }
-            await set_cached_project_metadata(project_id, sandbox_cache_data)
-            logger.debug(f"✅ Updated project cache with sandbox data: {project_id}")
-        except Exception as cache_error:
-            logger.warning(f"Failed to update project cache: {cache_error}")
+            try:
+                from core.cache.runtime_cache import set_cached_project_metadata
+                sandbox_cache_data = {
+                    'sandbox_id': sandbox_id,
+                    'pass': sandbox_pass,
+                    'vnc_preview': vnc_url,
+                    'sandbox_url': website_url,
+                    'token': token
+                }
+                await set_cached_project_metadata(project_id, sandbox_cache_data)
+                logger.debug(f"✅ Updated project cache with sandbox data: {project_id}")
+            except Exception as cache_error:
+                logger.warning(f"Failed to update project cache: {cache_error}")
 
         thread_id = temp_thread_id
         

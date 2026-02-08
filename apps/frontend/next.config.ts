@@ -1,4 +1,5 @@
 import type { NextConfig } from 'next';
+import { withSentryConfig } from '@sentry/nextjs';
 
 // Dynamically determine backend URL based on Vercel environment
 const getBackendUrl = (): string => {
@@ -129,4 +130,8 @@ const nextConfig = (): NextConfig => ({
   skipTrailingSlashRedirect: true,
 });
 
-export default nextConfig;
+export default withSentryConfig(nextConfig, {
+  org: 'diekerit-ai-ops',
+  project: 'suna',
+  silent: !process.env.CI,
+});

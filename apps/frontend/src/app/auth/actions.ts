@@ -2,6 +2,7 @@
 
 import { createTrialCheckout } from '@/lib/api/billing';
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { redirect } from 'next/navigation';
 
 
@@ -242,7 +243,7 @@ export async function signInWithPassword(prevState: any, formData: FormData) {
   // Determine if new user (for analytics)
   const isNewUser = data.user && (Date.now() - new Date(data.user.created_at).getTime()) < 60000;
   const authEvent = isNewUser ? 'signup' : 'login';
-  
+
   // Return success - client will handle redirect with auth tracking params
   const finalReturnUrl = returnUrl || '/dashboard';
   const redirectUrl = new URL(finalReturnUrl, 'http://localhost');
@@ -339,4 +340,55 @@ export async function verifyOtp(prevState: any, formData: FormData) {
     authMethod: 'email_otp',
     redirectTo: returnUrl || '/dashboard',
   };
+}
+
+export async function devSignIn(prevState: any, formData: FormData) {
+  if (process.env.NEXT_PUBLIC_ENV_MODE !== 'local') {
+    return { message: 'Dev signin only available in development' };
+  }
+
+  const email = formData.get('email') as string;
+  const returnUrl = (formData.get('returnUrl') as string) || '/dashboard';
+
+  if (!email || !email.includes('@')) {
+    return { message: 'Please enter a valid email address' };
+  }
+
+  try {
+    const adminSupabase = await createAdminClient();
+    const { data: userData } = await adminSupabase.auth.admin.listUsers();
+    const users = userData.users as any[];
+    let user = users.find(u => u.email === email.toLowerCase());
+
+    const password = 'DevPassword123!';
+
+    if (!user) {
+      const { data: newData, error: createError } = await adminSupabase.auth.admin.createUser({
+        email: email.toLowerCase(),
+        password: password,
+        email_confirm: true,
+        user_metadata: { dev_signin: true }
+      });
+      if (createError) throw createError;
+      user = newData.user;
+    } else {
+      const { error: updateError } = await adminSupabase.auth.admin.updateUserById(user.id, {
+        password: password,
+        email_confirm: true
+      });
+      if (updateError) throw updateError;
+    }
+
+    const supabase = await createClient();
+    const { error: signInError } = await supabase.auth.signInWithPassword({
+      email: email.toLowerCase(),
+      password: password
+    });
+
+    if (signInError) throw signInError;
+
+    return redirect(returnUrl);
+  } catch (error: any) {
+    return { message: error.message || 'Dev signin failed' };
+  }
 }

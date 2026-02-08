@@ -13,7 +13,7 @@ class ComposioClient:
             if not api_key:
                 api_key = os.getenv("COMPOSIO_API_KEY")
                 if not api_key:
-                    raise ValueError("COMPOSIO_API_KEY is required")
+                    raise ValueError("COMPOSIO_API_KEY is not configured")
             
             logger.debug("Initializing Composio client")
             cls._instance = Composio(api_key=api_key)

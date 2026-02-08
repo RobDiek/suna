@@ -13,10 +13,10 @@ from core.utils.logger import logger
 REDIS_KEY_TTL = 3600 * 2
 
 # Default timeouts (in seconds) - can be overridden via environment variables
-DEFAULT_OP_TIMEOUT = float(os.getenv("REDIS_OP_TIMEOUT", "5.0"))  # Basic operations
-DEFAULT_STREAM_TIMEOUT = float(os.getenv("REDIS_STREAM_TIMEOUT", "10.0"))  # Stream operations
-SOCKET_TIMEOUT = float(os.getenv("REDIS_SOCKET_TIMEOUT", "10.0"))  # Reduced from 30s
-SOCKET_CONNECT_TIMEOUT = float(os.getenv("REDIS_SOCKET_CONNECT_TIMEOUT", "5.0"))  # Reduced from 15s
+DEFAULT_OP_TIMEOUT = float(os.getenv("REDIS_OP_TIMEOUT", "1.0"))  # Reduced from 5.0
+DEFAULT_STREAM_TIMEOUT = float(os.getenv("REDIS_STREAM_TIMEOUT", "2.0"))  # Reduced from 10.0
+SOCKET_TIMEOUT = float(os.getenv("REDIS_SOCKET_TIMEOUT", "2.0"))  # Reduced from 10.0
+SOCKET_CONNECT_TIMEOUT = float(os.getenv("REDIS_SOCKET_CONNECT_TIMEOUT", "2.0"))  # Reduced from 5.0
 HEALTH_CHECK_INTERVAL = int(os.getenv("REDIS_HEALTH_CHECK_INTERVAL", "15"))  # More frequent
 
 # Split pool configuration - prevents XREAD BLOCK from starving GET/SET

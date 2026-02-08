@@ -398,8 +398,20 @@ class BrowserTool(SandboxToolsBase):
                     if clean_result.get("success"):
                         return self.success_response(clean_result)
                     else:
-                        # Handle error responses with helpful context  
-                        error_msg = result.get("error", result.get("message", "Unknown error"))
+                        # Handle error responses with helpful context
+                        raw_message = result.get("error") or result.get("message") or "Unknown error"
+                        if isinstance(raw_message, dict):
+                            raw_message = raw_message.get("name", raw_message.get("message", str(raw_message)))
+                        error_msg = str(raw_message)
+                        # Chrome error page = page failed to load (DNS, connection, SSL, etc.)
+                        result_url = (result.get("url") or "") if isinstance(result.get("url"), str) else ""
+                        if result_url.startswith("chrome-error://") or "chromewebdata" in result_url:
+                            attempted_url = params.get("url", result_url) if isinstance(params, dict) else result_url
+                            error_msg = (
+                                f"Navigation failed: the page could not be loaded. "
+                                f"Possible causes: site down, DNS/network error, or URL unreachable. "
+                                f"Requested URL: {attempted_url}"
+                            )
                         clean_result["message"] = error_msg
                         return self.fail_response(clean_result)
 

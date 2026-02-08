@@ -266,6 +266,8 @@ class ToolkitService:
             
             # Fetch from Composio API - run sync SDK call in thread pool for true parallelism
             def _fetch_icon_sync():
+                if not self.client:
+                    return None
                 toolkit_response = self.client.toolkits.retrieve(toolkit_slug)
                 
                 if hasattr(toolkit_response, 'model_dump'):
@@ -299,6 +301,8 @@ class ToolkitService:
     async def get_detailed_toolkit_info(self, toolkit_slug: str) -> Optional[DetailedToolkitInfo]:
         try:
             logger.debug(f"Fetching detailed toolkit info for: {toolkit_slug}")
+            if not self.client:
+                return None
             toolkit_response = self.client.toolkits.retrieve(toolkit_slug)
             
             if hasattr(toolkit_response, 'model_dump'):
@@ -451,6 +455,9 @@ class ToolkitService:
             if cursor:
                 params["cursor"] = cursor
             
+            if not self.client:
+                return ToolsListResponse(items=[], total_items=0, current_page=1, total_pages=1)
+
             tools_response = self.client.tools.list(**params)
             
             if hasattr(tools_response, '__dict__'):

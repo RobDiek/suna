@@ -253,6 +253,44 @@ async def make_llm_api_call(
             return response
         
     except Exception as e:
+        # Check for connection/auth errors to provide "graceful" failure
+        error_str = str(e)
+        is_connection_error = (
+            "Connection error" in error_str or 
+            "Connection refused" in error_str or 
+            "AuthenticationError" in error_str or
+            "APIConnectionError" in error_str
+        )
+        
+        if is_connection_error and getattr(config, 'ENV_MODE', 'dev') != 'prod':
+            logger.warning(f"[LLM] Connection failed for {model_name}, returning placeholder response: {str(e)[:100]}")
+            
+            # Create a mock response generator for streams
+            if stream:
+                async def mock_stream_generator():
+                    yield {
+                        "choices": [{
+                            "delta": {"content": "⚠️ **LLM Connection Failed**\n\nThe application is unable to connect to the configured LLM provider. You can still use the rest of the application, but chat features will not work until the configuration is fixed.\n\n*Error: " + str(e)[:200] + "*"},
+                            "finish_reason": None
+                        }]
+                    }
+                    yield {
+                        "choices": [{
+                            "delta": {},
+                            "finish_reason": "stop"
+                        }]
+                    }
+                return mock_stream_generator()
+            # Create a mock object for non-streams
+            else:
+                from litellm.utils import ModelResponse, Choices, Message
+                return ModelResponse(
+                    choices=[Choices(
+                        message=Message(content="⚠️ **LLM Connection Failed**\n\nThe application is unable to connect to the configured LLM provider. You can still use the rest of the application, but chat features will not work until the configuration is fixed.\n\n*Error: " + str(e)[:200] + "*"),
+                        finish_reason="stop"
+                    )]
+                )
+
         total_time = time_module.monotonic() - call_start
         logger.error(f"[LLM] call error after {total_time:.2f}s for {model_name}: {str(e)[:100]}")
         processed_error = ErrorProcessor.process_llm_error(e, context={"model": model_name})

@@ -62,6 +62,8 @@ class ConnectedAccountService:
         user_id: str,
         initiation_fields: Optional[Dict[str, str]] = None
     ) -> ConnectedAccount:
+        if not self.client:
+            raise ValueError("Composio client not initialized (check COMPOSIO_API_KEY)")
         try:
             print("[DEBUG] Auth config id: ", auth_config_id)
             print("[DEBUG] User id: ", user_id)

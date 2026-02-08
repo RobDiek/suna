@@ -40,6 +40,8 @@ router = APIRouter(tags=["agent-runs"])
 # Store cancellation events for stop mechanism (in-memory, per instance)
 _cancellation_events: Dict[str, asyncio.Event] = {}
 
+from ensure_account import ensure_user_account
+
 
 # ============================================================================
 # Helper Functions
@@ -305,6 +307,59 @@ async def _create_agent_run_record(
     return agent_run_id
 
 
+async def _resolve_agent_id(agent_id_input: Optional[str], account_id: str) -> Optional[str]:
+    """Helper to resolve agent_id which could be a UUID, a slug, or None."""
+    if not agent_id_input:
+        return None
+    
+    # Try parsing as UUID
+    try:
+        uuid.UUID(agent_id_input)
+        return agent_id_input
+    except ValueError:
+        pass
+    
+    # Not a UUID, try searching by metadata slug or name
+    from core.agents import repo as agents_repo
+    
+    # 1. Search for Suna default for THIS account first
+    if agent_id_input.lower() in ["kortix", "suna", "kortix-coder", "coder"]:
+        from core.agents import repo as agents_repo
+        default_id = await agents_repo.get_default_agent_id(account_id)
+        if not default_id:
+            # Trigger installation if they don't have one
+            from core.utils.ensure_suna import ensure_suna_installed
+            await ensure_suna_installed(account_id)
+            default_id = await agents_repo.get_default_agent_id(account_id)
+            
+        if default_id:
+            logger.info(f"Resolved slug '{agent_id_input}' to account-specific default agent ID {default_id}")
+            return default_id
+            
+        # Fallback to shared Suna agent if installation failed
+        shared_agent = await agents_repo.get_shared_suna_agent()
+        if shared_agent:
+            shared_id = str(shared_agent["agent_id"])
+            logger.info(f"Resolved slug '{agent_id_input}' to shared Suna agent ID {shared_id}")
+            return shared_id
+            
+    # 2. General search by name or metadata slug
+    sql = """
+    SELECT agent_id FROM agents 
+    WHERE account_id = :account_id 
+      AND (name ILIKE :input OR metadata->>'slug' = :input)
+    LIMIT 1
+    """
+    result = await agents_repo.execute_one(sql, {"account_id": account_id, "input": agent_id_input})
+    if result:
+        resolved_id = str(result["agent_id"])
+        logger.info(f"Resolved slug '{agent_id_input}' to agent ID {resolved_id}")
+        return resolved_id
+    
+    logger.warning(f"Could not resolve agent_id slug: {agent_id_input}")
+    return agent_id_input # Return as is, let load_agent handle it or fail
+
+
 async def start_agent_run(
     account_id: str,
     prompt: str,
@@ -333,6 +388,12 @@ async def start_agent_run(
     is_new_thread = thread_id is None or is_optimistic
     
     logger.info(f"🚀 start_agent_run: is_optimistic={is_optimistic}, is_new_thread={is_new_thread}")
+    
+    # Ensure agent_id is a valid UUID if possible
+    agent_id = await _resolve_agent_id(agent_id, account_id)
+    
+    # Critical: Ensure account exists in basejump schema to avoid FK violations
+    await ensure_user_account(account_id)
     
     agent_config = await load_agent_config_fast(agent_id, account_id, user_id=account_id)
     
@@ -377,12 +438,25 @@ async def start_agent_run(
                 }
             )
     
-    if is_new_thread:
+    if not is_new_thread:
+        from core.agents import repo as agents_repo
+        running_threads = await agents_repo.get_running_thread_ids(account_id)
+        if thread_id in running_threads:
+            logger.warning(f"⚠️ Agent run already active for thread {thread_id} (account={account_id})")
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "An agent is already running in this thread. Please wait for it to complete.",
+                    "error_code": "RUN_ALREADY_ACTIVE",
+                    "thread_id": thread_id
+                }
+            )
+    else:
         if not project_id:
             project_id = str(uuid.uuid4())
         if not thread_id:
             thread_id = str(uuid.uuid4())
-    
+
     agent_run_id = str(uuid.uuid4())
     
     # Sandbox handling - always start sandbox creation for new threads
@@ -514,10 +588,54 @@ async def start_agent_run(
                 metadata=metadata
             )
     except Exception:
-        # Clean up cancellation event if setup between event creation
-        # and background task launch fails
+        # Clean up cancellation event if setup fails
         _cancellation_events.pop(agent_run_id, None)
         raise
+
+    # DB Writes: Ensure Thread/Project/Run records exist BEFORE returning response
+    # This prevents the frontend race condition (redirect to 404)
+    from core.agents.runner.setup_manager import create_new_thread_records, create_agent_run_record
+    
+    try:
+        if is_new_thread:
+            await create_new_thread_records(
+                project_id=project_id,
+                thread_id=thread_id,
+                account_id=account_id,
+                prompt=prompt,
+                agent_run_id=agent_run_id,
+                message_content=prompt, # Using prompt as initial message content
+                agent_config=agent_config,
+                metadata=metadata,
+                memory_enabled=memory_enabled,
+            )
+            # Concurrent limit counts (manual increments for stats/limits)
+            from core.agents.pipeline.slot_manager import increment_thread_count, increment_project_count
+            await asyncio.gather(
+                increment_thread_count(account_id),
+                increment_project_count(account_id),
+            )
+        else:
+            await create_agent_run_record(
+                agent_run_id=agent_run_id,
+                thread_id=thread_id,
+                agent_config=agent_config,
+                effective_model=effective_model,
+                account_id=account_id,
+                extra_metadata=metadata,
+            )
+    except Exception as e:
+        logger.error(f"❌ Failed to create database records for agent run {agent_run_id}: {e}")
+        traceback.print_exc()
+        # Clean up cancellation event and slot if creation fails
+        _cancellation_events.pop(agent_run_id, None)
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "message": f"Failed to initialize agent run: {str(e)}",
+                "error_code": "DB_INIT_FAILURE"
+            }
+        )
 
     setup_time_ms = round((time.time() - total_start) * 1000, 1)
     logger.info(f"⚡ [FAST RESPONSE] Returning in {setup_time_ms}ms (thread={thread_id}, run={agent_run_id})")
@@ -608,56 +726,25 @@ async def _background_setup_and_execute(
                 logger.debug(f"⚠️ Cache miss for thread {thread_id}, writing message to DB first")
                 await write_user_message_for_existing_thread(thread_id, final_message_content)
         
-        logger.debug(f"⚡ [BG] Caches ready, starting agent + DB writes in parallel")
+        logger.debug(f"⚡ [BG] Caches ready, starting agent execution")
         
         asyncio.create_task(prewarm_user_context(account_id))
         
         from core.agents.runner.setup_manager import prewarm_credit_balance
         credit_prewarm_task = asyncio.create_task(prewarm_credit_balance(account_id))
         
-        async def do_db_writes():
-            db_start = time.time()
-            try:
-                if is_new_thread:
-                    await create_new_thread_records(
-                        project_id=project_id,
-                        thread_id=thread_id,
-                        account_id=account_id,
-                        prompt=prompt,
-                        agent_run_id=agent_run_id,
-                        message_content=final_message_content,
-                        agent_config=agent_config,
-                        metadata=metadata,
-                        memory_enabled=memory_enabled,
-                    )
-                    from core.agents.pipeline.slot_manager import (
-                        increment_thread_count,
-                        increment_project_count,
-                    )
-                    await asyncio.gather(
-                        increment_thread_count(account_id),
-                        increment_project_count(account_id),
-                    )
-                else:
-                    if cache_updated:
-                        await write_user_message_for_existing_thread(thread_id, final_message_content)
-                    await create_agent_run_record(
-                        agent_run_id=agent_run_id,
-                        thread_id=thread_id,
-                        agent_config=agent_config,
-                        effective_model=effective_model,
-                        account_id=account_id,
-                        extra_metadata=metadata,
-                    )
-                
-                await create_image_messages(thread_id, image_contexts_to_inject)
-                logger.debug(f"⏱️ [BG] DB writes completed: {(time.time() - db_start)*1000:.1f}ms")
-            except Exception as e:
-                logger.error(f"❌ [BG] DB write failed: {e}")
-        
         log_run_start(agent_run_id, thread_id)
         
-        db_task = asyncio.create_task(do_db_writes())
+        # Note: DB writes (create_new_thread_records / create_agent_run_record) 
+        # are now handled synchronously in start_agent_run() to prevent race conditions.
+        
+        async def do_image_writes():
+            try:
+                await create_image_messages(thread_id, image_contexts_to_inject)
+            except Exception as e:
+                logger.error(f"❌ [BG] Image DB write failed: {e}")
+        
+        db_task = asyncio.create_task(do_image_writes())
         logger.info(f"✅ [BG] Starting agent execution")
         
         cleanup_reason = None

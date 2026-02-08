@@ -77,7 +77,6 @@ async def send_otp_email(request: SendOtpRequest):
                 raise HTTPException(status_code=500, detail="Failed to generate verification code")
 
             data = response.json()
-
         # Extract the OTP token from the response
         # Supabase may return email_otp at top level or in properties
         otp_token = data.get("email_otp")
@@ -86,7 +85,7 @@ async def send_otp_email(request: SendOtpRequest):
             otp_token = properties.get("email_otp")
 
         if not otp_token:
-            logger.warning(f"No email_otp in response. Keys: {list(data.keys())}")
+            logger.error(f"No email_otp in response. Data: {data}")
 
             # If we can't get the OTP, we can't proceed with custom email
             # Fall back to telling the user to check their email (Supabase might have sent one)

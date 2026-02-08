@@ -96,6 +96,10 @@ redis-server
 cd backend && uv run api.py
 ```
 
+**1.4 Optional: Error monitoring (Sentry)**
+
+Set `SENTRY_DSN` in your `.env` to enable Sentry error reporting and performance traces for the backend.
+
 ---
 
 **2. Launching the frontend**

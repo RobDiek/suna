@@ -45,6 +45,8 @@ class ComposioIntegrationService:
         custom_auth_config: Optional[Dict[str, str]] = None,
         use_custom_auth: bool = False
     ) -> ComposioIntegrationResult:
+        if not self.toolkit_service.client:
+            raise ValueError("Composio integration is not configured (missing API key)")
         try:
             logger.debug(f"Starting Composio integration for toolkit: {toolkit_slug}")
             logger.debug(f"Initiation fields: {initiation_fields}")

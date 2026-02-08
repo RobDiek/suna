@@ -608,8 +608,12 @@ async def execute_one(sql: str, params: Optional[dict] = None, commit: bool = Fa
     async with get_session() as session:
         result = await session.execute(text(sql), _prep_params(params))
         if commit:
+            logger.debug(f"💾 Committing transaction for SQL: {sql[:100]}...")
             await session.commit()
+            logger.debug(f"✅ Transaction committed successfully")
         row = result.fetchone()
+        if row is None and commit:
+            logger.warning(f"⚠️ Committed transaction but got no row back from: {sql[:100]}")
         return dict(row._mapping) if row else None
 
 

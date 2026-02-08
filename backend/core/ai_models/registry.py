@@ -199,6 +199,7 @@ class ModelFactory:
             "openai": "openrouter/openai/gpt-4o-mini",
             "minimax": "openrouter/minimax/minimax-m2.1",
             "kimi": "openrouter/moonshotai/kimi-k2.5",
+            "local": "openai/local-model",
         }
 
         if main_llm == "kimi":
@@ -222,6 +223,30 @@ class ModelFactory:
                 recommended=True,
                 enabled=True,
                 config=_create_kimi_model_config(),
+            )
+        elif main_llm == "local":
+            return Model(
+                id="kortix/basic",
+                name="Kortix Basic (Local)",
+                litellm_model_id=custom_model or default_models["local"],
+                provider=ModelProvider(config.LOCAL_LLM_PROVIDER.lower() if config.LOCAL_LLM_PROVIDER else "openai"),
+                aliases=["kortix-basic", "Kortix Basic"],
+                context_window=128_000,
+                capabilities=[
+                    ModelCapability.CHAT,
+                    ModelCapability.FUNCTION_CALLING,
+                    ModelCapability.VISION,
+                    ModelCapability.PROMPT_CACHING,
+                ],
+                pricing=PricingPresets.GPT_4O_MINI,
+                tier_availability=["free", "paid"],
+                priority=102,
+                recommended=True,
+                enabled=True,
+                config=ModelConfig(
+                    api_base=config.LOCAL_LLM_URL,
+                    api_key=config.LOCAL_LLM_KEY,
+                ),
             )
         elif main_llm == "bedrock":
             return Model(
@@ -355,6 +380,7 @@ class ModelFactory:
             "openai": "openrouter/openai/gpt-4o-mini",
             "minimax": "openrouter/minimax/minimax-m2.1",
             "kimi": "openrouter/moonshotai/kimi-k2.5",
+            "local": "openai/local-model",
         }
 
         if main_llm == "kimi":
@@ -378,6 +404,30 @@ class ModelFactory:
                 recommended=True,
                 enabled=True,
                 config=_create_kimi_model_config(),
+            )
+        elif main_llm == "local":
+            return Model(
+                id="kortix/power",
+                name="Kortix Advanced Mode (Local)",
+                litellm_model_id=custom_model or default_models["local"],
+                provider=ModelProvider(config.LOCAL_LLM_PROVIDER.lower() if config.LOCAL_LLM_PROVIDER else "openai"),
+                aliases=["kortix-power", "Kortix POWER Mode", "Kortix Power", "Kortix Advanced Mode"],
+                context_window=128_000,
+                capabilities=[
+                    ModelCapability.CHAT,
+                    ModelCapability.FUNCTION_CALLING,
+                    ModelCapability.VISION,
+                    ModelCapability.THINKING,
+                ],
+                pricing=PricingPresets.GPT_4O_MINI,
+                tier_availability=["paid"],
+                priority=101,
+                recommended=True,
+                enabled=True,
+                config=ModelConfig(
+                    api_base=config.LOCAL_LLM_URL,
+                    api_key=config.LOCAL_LLM_KEY,
+                ),
             )
         elif main_llm == "bedrock":
             return Model(

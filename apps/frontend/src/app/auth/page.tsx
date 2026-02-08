@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { useMediaQuery } from '@/hooks/utils';
 import { useState, useEffect, Suspense, lazy, useRef } from 'react';
-import { signUp, verifyOtp } from './actions';
+import { signUp, verifyOtp, devSignIn } from './actions';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { Mail, MailCheck, Clock, ExternalLink } from 'lucide-react';
 import { KortixLoader } from '@/components/ui/kortix-loader';
@@ -536,7 +536,7 @@ function LoginContent() {
   // Registration success view
   if (registrationSuccess) {
     const provider = registrationEmail ? getEmailProviderInfo(registrationEmail) : null;
-    
+
     return (
       <div className="w-full relative overflow-hidden min-h-screen">
         <div className="relative flex flex-col items-center w-full px-4 sm:px-6 min-h-screen justify-center">
@@ -728,6 +728,17 @@ function LoginContent() {
                 >
                   {t('sendMagicLink')}
                 </SubmitButton>
+                {process.env.NEXT_PUBLIC_ENV_MODE === 'local' && (
+                  <SubmitButton
+                    formAction={devSignIn}
+                    variant="outline"
+                    className="w-full h-10 sm:h-11 text-sm sm:text-base border-dashed border-primary/50"
+                    pendingText="Dev Signing in..."
+                    disabled={!acceptedTerms}
+                  >
+                    🚀 Dev Login (Bypass Email)
+                  </SubmitButton>
+                )}
                 {wasEmailLastMethod && (
                   <div className="absolute -top-1 -right-1 w-3 h-3 bg-green-500 rounded-full border-2 border-background shadow-sm">
                     <div className="w-full h-full bg-green-500 rounded-full animate-pulse" />

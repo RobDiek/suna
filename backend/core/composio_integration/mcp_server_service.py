@@ -63,6 +63,8 @@ class MCPServerService:
         allowed_tools: Optional[List[str]] = None,
         toolkit_name: str = "composio"
     ) -> MCPServer:
+        if not self.client:
+            raise ValueError("Composio client not initialized (check COMPOSIO_API_KEY)")
         try:
             logger.debug(f"Creating MCP server with auth_configs: {auth_config_ids}")
             
@@ -121,6 +123,8 @@ class MCPServerService:
         connected_account_ids: Optional[List[str]] = None,
         user_ids: Optional[List[str]] = None
     ) -> MCPUrlResponse:
+        if not self.client:
+            raise ValueError("Composio client not initialized (check COMPOSIO_API_KEY)")
         try:
             logger.debug(f"Generating MCP URL for server: {mcp_server_id}")
             
