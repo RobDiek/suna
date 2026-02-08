@@ -1,3 +1,5 @@
+import path from 'path';
+import { withSentryConfig } from '@sentry/nextjs';
 import type { NextConfig } from 'next';
 
 // Dynamically determine backend URL based on Vercel environment
@@ -51,6 +53,8 @@ const nextConfig = (): NextConfig => ({
   
   // Turbopack configuration
   turbopack: {
+    // Monorepo root (silences "multiple lockfiles" warning)
+    root: path.join(__dirname, '..'),
     // Handle Node.js modules that shouldn't be bundled for browser builds
     // Canvas is a Node.js native module that needs to be externalized (required for Konva & react-konva)
     resolveAlias: {
@@ -129,4 +133,11 @@ const nextConfig = (): NextConfig => ({
   skipTrailingSlashRedirect: true,
 });
 
-export default nextConfig;
+export default withSentryConfig(nextConfig(), {
+  org: 'kortix',
+  project: 'frontend',
+  authToken: process.env.SENTRY_AUTH_TOKEN,
+  silent: true,
+  widenClientFileUpload: true,
+});
+

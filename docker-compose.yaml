@@ -31,7 +31,7 @@ services:
       - "6379:6379"
     volumes:
       - redis_data:/data
-      - ./backend/services/docker/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - ./backend/core/services/docker/redis.conf:/usr/local/etc/redis/redis.conf:ro
     command: redis-server /usr/local/etc/redis/redis.conf --save 60 1 --loglevel warning
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -50,6 +50,7 @@ services:
     volumes:
       - ./backend/.env:/app/.env:ro
     environment:
+      # Redis: use service name so backend connects to the redis container (do not use host.docker.internal here)
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=

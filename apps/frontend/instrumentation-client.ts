@@ -1,3 +1,23 @@
+import * as Sentry from "@sentry/nextjs";
+
+export const onRouterTransitionStart = Sentry.captureRouterTransitionStart;
+
+if (typeof window !== 'undefined') {
+  Sentry.init({
+    dsn: "https://1413159d112c20186fb91d281afe7136@o4510849162412032.ingest.de.sentry.io/4510849256456272",
+    environment: process.env.NODE_ENV,
+    integrations: [
+      Sentry.replayIntegration({
+        maskAllText: true,
+        blockAllMedia: true,
+      }),
+    ],
+    tracesSampleRate: 1.0,
+    replaysSessionSampleRate: 0.1,
+    replaysOnErrorSampleRate: 1.0,
+  });
+}
+
 import posthog from 'posthog-js';
 
 if (process.env.NEXT_PUBLIC_POSTHOG_KEY) {

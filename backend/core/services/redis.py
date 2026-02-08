@@ -311,8 +311,11 @@ class RedisClient:
                 logger.error("Redis ping timed out after 5 seconds")
                 raise ConnectionError("Redis connection timeout - is Redis running?")
             except Exception as e:
-                logger.error(f"Redis ping failed: {e}")
-                raise ConnectionError(f"Redis connection failed: {e}")
+                logger.error("Redis ping failed: %s", e)
+                hint = ""
+                if "host.docker.internal" in (config.get("host") or ""):
+                    hint = " When using Docker Compose, set REDIS_HOST=redis (and run the redis service)."
+                raise ConnectionError("Redis connection failed: %s.%s" % (e, hint))
             
             return self._client
     

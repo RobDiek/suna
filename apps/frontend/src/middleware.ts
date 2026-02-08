@@ -265,9 +265,9 @@ export async function middleware(request: NextRequest) {
       return NextResponse.redirect(url);
     }
 
-    // Skip billing checks in local mode
-    const isLocalMode = process.env.NEXT_PUBLIC_ENV_MODE?.toLowerCase() === 'local'
-    if (isLocalMode) {
+    // Skip billing checks in local/dev mode (no subscription gate)
+    const isLocalOrDev = ['local', 'dev'].includes(process.env.NEXT_PUBLIC_ENV_MODE?.toLowerCase() ?? '')
+    if (isLocalOrDev) {
       return supabaseResponse;
     }
 

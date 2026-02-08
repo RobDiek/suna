@@ -1,5 +1,7 @@
 import os
 import re
+import socket
+import time
 import asyncio
 import uuid
 from datetime import datetime
@@ -129,6 +131,87 @@ def serialize_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [serialize_row(row) for row in rows]
 
 
+def _is_ipv6_host(host: str) -> bool:
+    """True if host is an IPv6 address (contains ':' and not only a port)."""
+    if not host or ":" not in host:
+        return False
+    # IPv4 has at most one colon (for port). IPv6 has multiple.
+    stripped = host.strip("[]")
+    return ":" in stripped and re.match(r"^[\da-fA-F.:]+$", stripped)
+
+
+def _resolve_host_to_ipv4(url: str) -> str:
+    """
+    Resolve the URL hostname to an IPv4 address. Only IPv4 is used (no IPv6).
+    Supabase: direct connection (db.xxx.supabase.co:5432) uses IPv6 by default; on IPv4-only
+    hosts use the Supavisor/pooler URL (aws-0-REGION.pooler.supabase.com:6543) from the dashboard.
+    - Domain names -> resolve via AF_INET to IPv4
+    - IPv4 addresses -> leave unchanged
+    - IPv6 addresses -> reverse DNS to hostname, then resolve to IPv4; if that fails, raise.
+    """
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname
+        if not host:
+            return url
+        port = parsed.port or 5432
+
+        # Already IPv4
+        if re.match(r"^[\d.]+$", host):
+            return url
+
+        # IPv6 in URL: must resolve to IPv4 via reverse DNS (we do not use IPv6)
+        if _is_ipv6_host(host):
+            try:
+                host = socket.gethostbyaddr(host.strip("[]"))[0]
+            except Exception as e:
+                raise RuntimeError(
+                    "Database host is IPv6 and reverse DNS failed. Use hostname in DATABASE_URL "
+                    "(e.g. db.xxx.supabase.co) so the app can resolve to IPv4. Error: %s" % e
+                ) from e
+
+        # Resolve hostname to IPv4 only (AF_INET); retry on transient DNS errors (e.g. EAI_AGAIN in container)
+        infos = []
+        last_err = None
+        for attempt in range(3):
+            try:
+                infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+                if infos:
+                    break
+            except (socket.gaierror, OSError) as e:
+                last_err = e
+                if attempt < 2 and (getattr(e, "errno", None) in (-3, 2) or "Try again" in str(e)):
+                    logger.warning("DB DNS resolve attempt %s failed (%s), retrying in 2s...", attempt + 1, e)
+                    time.sleep(2)
+                    continue
+                hint = ""
+                if getattr(e, "errno", None) == -5 or "no usable address" in str(e).lower():
+                    hint = " Use Supabase POOLER URL (Dashboard → Connect → URI, pooler host aws-0-REGION.pooler.supabase.com:6543) instead of direct db.xxx.supabase.co."
+                raise RuntimeError(
+                    "Could not resolve database host to IPv4 (only IPv4 is used): %s.%s" % (e, hint)
+                ) from e
+        if not infos:
+            raise RuntimeError(
+                "No IPv4 address for database host %r. IPv6 is disabled; use a host that resolves to IPv4." % host
+            )
+        ipv4 = infos[0][4][0]
+        old_netloc = parsed.netloc
+        if "[" in old_netloc:
+            new_netloc = re.sub(r"\[[^\]]+\]", ipv4, old_netloc, count=1)
+        else:
+            new_netloc = old_netloc.replace(host, ipv4, 1)
+        result = urlunparse((parsed.scheme, new_netloc, parsed.path, parsed.params, parsed.query, parsed.fragment))
+        # Final check: never return a URL with IPv6 host
+        if _is_ipv6_host(urlparse(result).hostname or ""):
+            raise RuntimeError("Database URL would use IPv6; only IPv4 is allowed.")
+        return result
+    except RuntimeError:
+        raise
+    except Exception as e:
+        logger.debug("Could not resolve DB host to IPv4: %s", e)
+        raise RuntimeError("Could not resolve database host to IPv4 (only IPv4 is used): %s" % e) from e
+
+
 def _get_dsn() -> str:
     """Get primary database connection string (for writes)."""
     url = os.getenv("DATABASE_URL") or os.getenv("DATABASE_POOLER_URL")
@@ -178,6 +261,7 @@ def _get_dsn() -> str:
             url = url.replace("+asyncpg", "+psycopg")
         elif "+psycopg" not in url:
             url = url.replace("postgresql://", "postgresql+psycopg://", 1)
+        url = _resolve_host_to_ipv4(url)
         return url
     
     from core.utils.config import config
@@ -191,7 +275,8 @@ def _get_dsn() -> str:
     
     # URL-encode password when constructing URL from components
     encoded_password = quote(password, safe='')
-    return f"postgresql+psycopg://postgres.{project_ref}:{encoded_password}.supabase.com:6543/postgres"
+    url = f"postgresql+psycopg://postgres.{project_ref}:{encoded_password}.supabase.com:6543/postgres"
+    return _resolve_host_to_ipv4(url)
 
 
 def _get_read_replica_dsn() -> Optional[str]:
@@ -248,6 +333,7 @@ def _get_read_replica_dsn() -> Optional[str]:
         url = url.replace("+asyncpg", "+psycopg")
     elif "+psycopg" not in url:
         url = url.replace("postgresql://", "postgresql+psycopg://", 1)
+    url = _resolve_host_to_ipv4(url)
     return url
 
 
@@ -326,8 +412,16 @@ async def init_db() -> None:
     if _engine is not None:
         return
     
-    # Initialize primary database (for writes)
+    # Initialize primary database (for writes) – DSN is always resolved to IPv4
     dsn = _get_dsn()
+    try:
+        res_host = urlparse(dsn).hostname
+        if res_host and _is_ipv6_host(res_host):
+            logger.error("DB DSN still has IPv6 host after resolution; this should not happen")
+        else:
+            logger.info("DB primary host resolved to IPv4: %s", (res_host or "unknown")[:64])
+    except Exception as e:
+        logger.debug("DB DSN parse check: %s", e)
     is_supavisor = "pooler.supabase.com" in dsn or ":6543" in dsn
     
     connect_args = {

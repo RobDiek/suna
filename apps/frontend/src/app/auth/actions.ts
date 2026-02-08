@@ -340,3 +340,41 @@ export async function verifyOtp(prevState: any, formData: FormData) {
     redirectTo: returnUrl || '/dashboard',
   };
 }
+
+// ⚠️ DEVELOPMENT ONLY - Remove in production
+export async function devSignIn(prevState: any, formData: FormData) {
+  if (process.env.NODE_ENV !== 'development') {
+    return { message: 'Dev signin only available in development' };
+  }
+
+  const email = formData.get('email') as string;
+  const returnUrl = formData.get('returnUrl') as string | undefined;
+  const origin = formData.get('origin') as string;
+
+  if (!email || !email.includes('@')) {
+    return { message: 'Please enter a valid email address' };
+  }
+
+  try {
+    const response = await fetch(`${origin}/auth/dev-signin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: email.toLowerCase().trim(),
+        returnUrl: returnUrl || '/dashboard',
+      }),
+    });
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      return { message: result.error || 'Failed to sign in (dev mode)' };
+    }
+
+    // Redirect after successful dev signin
+    redirect(result.redirectTo);
+  } catch (error) {
+    console.error('Dev signin error:', error);
+    return { message: 'An error occurred during dev signin' };
+  }
+}

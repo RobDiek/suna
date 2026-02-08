@@ -2,7 +2,11 @@ import { createClient } from '@/lib/supabase/client';
 import { handleApiError, handleNetworkError, ErrorContext, ApiError } from './error-handler';
 import { parseTierRestrictionError, RequestTooLargeError } from './api/errors';
 
-const API_URL = process.env.NEXT_PUBLIC_BACKEND_URL || '';
+const rawBackendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || '';
+const API_URL =
+  rawBackendUrl && !/^https?:\/\//i.test(rawBackendUrl)
+    ? `http://${rawBackendUrl}`
+    : rawBackendUrl;
 
 export interface ApiClientOptions {
   showErrors?: boolean;

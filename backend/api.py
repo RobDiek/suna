@@ -1,6 +1,17 @@
 from dotenv import load_dotenv
 load_dotenv()
 
+import sentry_sdk
+from sentry_sdk.integrations.fastapi import FastApiIntegration
+
+sentry_sdk.init(
+    dsn="https://1413159d112c20186fb91d281afe7136@o4510849162412032.ingest.de.sentry.io/4510849256456272",
+    integrations=[FastApiIntegration()],
+    send_default_pii=True,
+)
+
+
+
 from fastapi import FastAPI, Request, HTTPException, Response, Depends, APIRouter, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -324,18 +335,31 @@ allowed_origins = [
     "https://staging.kortix.com",
     "https://prod-test.kortix.com",
 ]
-# Allow all *.kortix.com subdomains and Vercel preview deployments
-allow_origin_regex = r"https://([a-z0-9-]+\.)?kortix\.com|https://.*-kortixai\.vercel\.app"
+# Allow all *.kortix.com subdomains, Vercel preview deployments, and dev IP (with any port)
+allow_origin_regex = r"https://([a-z0-9-]+\.)?kortix\.com|https://.*-kortixai\.vercel\.app|http://80\.75\.218\.48(:\d+)?"
 
 # Add local origins for development
 if config.ENV_MODE == EnvMode.LOCAL:
     allowed_origins.append("http://localhost:3000")
     allowed_origins.append("http://127.0.0.1:3000")
+    # Explicit dev server IP so CORS never blocks (even if ADDITIONAL_CORS_ORIGINS is misparsed)
+    allowed_origins.append("http://80.75.218.48:3000")
+    allowed_origins.append("http://80.75.218.48:3002")
+    allowed_origins.append("http://80.75.218.48:3003")
+    allowed_origins.append("http://80.75.218.48")
 
 # Add staging-specific origins
 if config.ENV_MODE == EnvMode.STAGING:
     allowed_origins.append("https://staging.kortix.com")
     allowed_origins.append("http://localhost:3000")
+
+# Extra origins from env (e.g. ADDITIONAL_CORS_ORIGINS=http://80.75.218.48:3000,http://80.75.218.48:3003)
+additional = (os.environ.get("ADDITIONAL_CORS_ORIGINS") or "").strip().strip('"\'')
+if additional:
+    for origin in additional.split(","):
+        origin = origin.strip().strip('"\'')
+        if origin and origin not in allowed_origins:
+            allowed_origins.append(origin)
 
 app.add_middleware(
     CORSMiddleware,
@@ -690,6 +714,13 @@ async def _memory_watchdog():
     except Exception as e:
         logger.error(f"Memory watchdog failed: {e}")
 
+
+
+# Sentry test endpoint
+@app.get("/sentry-debug")
+async def trigger_error():
+    """Test endpoint to verify Sentry integration."""
+    division_by_zero = 1 / 0
 
 if __name__ == "__main__":
     import uvicorn

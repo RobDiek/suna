@@ -7,7 +7,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { useMediaQuery } from '@/hooks/utils';
-import { useState, useEffect, Suspense, lazy, useRef } from 'react';
+import { useState, useEffect, Suspense, lazy, useRef, useActionState } from 'react';
 import { signUp, verifyOtp } from './actions';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { Mail, MailCheck, Clock, ExternalLink } from 'lucide-react';
@@ -47,6 +47,12 @@ function LoginContent() {
   const isMobile = useMediaQuery('(max-width: 768px)');
   const [mounted, setMounted] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState(false); // GDPR requires explicit opt-in
+  const [devSignInOrigin, setDevSignInOrigin] = useState('');
+
+  const showDevSignIn =
+    mounted &&
+    (process.env.NODE_ENV === 'development' ||
+      ['dev', 'local'].includes((process.env.NEXT_PUBLIC_ENV_MODE || '').toLowerCase()));
 
   const { wasLastMethod: wasEmailLastMethod, markAsUsed: markEmailAsUsed } = useAuthMethodTracking('email');
 
@@ -81,6 +87,10 @@ function LoginContent() {
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') setDevSignInOrigin(window.location.origin);
+  }, [mounted]);
 
   useEffect(() => {
     if (isSuccessMessage) {
@@ -751,6 +761,34 @@ function LoginContent() {
                 </button>
               )}
             </form>
+
+            {/* Dev: Login überspringen – eigenes Formular (kein Nesting), nur in Dev/Local */}
+            {showDevSignIn && devSignInOrigin && (
+              <form
+                action={`${devSignInOrigin}/auth/dev-signin`}
+                method="POST"
+                className="mt-4 pt-4 border-t border-border/50 space-y-2"
+              >
+                <input type="hidden" name="origin" value={devSignInOrigin} />
+                <input type="hidden" name="returnUrl" value={returnUrl || '/dashboard'} />
+                <label htmlFor="dev-email" className="text-[11px] sm:text-xs text-muted-foreground block">
+                  Dev: E-Mail (Login überspringen)
+                </label>
+                <div className="flex gap-2">
+                  <Input
+                    id="dev-email"
+                    type="email"
+                    name="email"
+                    placeholder="test@example.com"
+                    className="flex-1 h-9 text-sm"
+                    required
+                  />
+                  <Button type="submit" className="h-9 px-3 text-xs shrink-0">
+                    {t('skipLogin')}
+                  </Button>
+                </div>
+              </form>
+            )}
 
             {/* Referral Code Dialog */}
             <ReferralCodeDialog

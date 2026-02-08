@@ -333,6 +333,10 @@ async def start_agent_run(
     is_new_thread = thread_id is None or is_optimistic
     
     logger.info(f"🚀 start_agent_run: is_optimistic={is_optimistic}, is_new_thread={is_new_thread}")
+
+    # Fix B: Ensure basejump account exists (avoids FK violations for dev/admin-created users)
+    from core.utils.account_utils import ensure_user_account
+    await ensure_user_account(account_id)
     
     agent_config = await load_agent_config_fast(agent_id, account_id, user_id=account_id)
     
@@ -519,6 +523,44 @@ async def start_agent_run(
         _cancellation_events.pop(agent_run_id, None)
         raise
 
+    # Fix A: Write thread/project/agent_run to DB synchronously before returning (avoids "Worker run not found" race)
+    from core.agents.runner.setup_manager import (
+        create_new_thread_records,
+        create_agent_run_record,
+    )
+    from core.agents.pipeline.slot_manager import increment_thread_count, increment_project_count
+    try:
+        if is_new_thread:
+            await create_new_thread_records(
+                project_id=project_id,
+                thread_id=thread_id,
+                account_id=account_id,
+                prompt=prompt,
+                agent_run_id=agent_run_id,
+                message_content=prompt,
+                agent_config=agent_config or {},
+                metadata=metadata,
+                memory_enabled=memory_enabled,
+            )
+            logger.info(f"✅ [START_AGENT] Thread/Project/Run in DB: thread_id={thread_id}, project_id={project_id}")
+            await asyncio.gather(
+                increment_thread_count(account_id),
+                increment_project_count(account_id),
+            )
+        else:
+            await create_agent_run_record(
+                agent_run_id=agent_run_id,
+                thread_id=thread_id,
+                agent_config=agent_config,
+                effective_model=effective_model,
+                account_id=account_id,
+                extra_metadata=metadata,
+            )
+    except Exception as e:
+        _cancellation_events.pop(agent_run_id, None)
+        logger.error(f"❌ [START_AGENT] Sync DB write failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to create thread/run: {e}") from e
+
     setup_time_ms = round((time.time() - total_start) * 1000, 1)
     logger.info(f"⚡ [FAST RESPONSE] Returning in {setup_time_ms}ms (thread={thread_id}, run={agent_run_id})")
 
@@ -537,6 +579,7 @@ async def start_agent_run(
         mode=mode,
         cancellation_event=cancellation_event,
         skip_limits_check=skip_limits_check,
+        db_records_already_created=True,
     ))
     
     return {
@@ -563,6 +606,7 @@ async def _background_setup_and_execute(
     mode: Optional[str],
     cancellation_event: asyncio.Event,
     skip_limits_check: bool = False,
+    db_records_already_created: bool = False,
 ):
     from core.utils.lifecycle_tracker import log_run_start, log_run_cleanup
     from core.agents.runner.setup_manager import (
@@ -618,38 +662,38 @@ async def _background_setup_and_execute(
         async def do_db_writes():
             db_start = time.time()
             try:
-                if is_new_thread:
-                    await create_new_thread_records(
-                        project_id=project_id,
-                        thread_id=thread_id,
-                        account_id=account_id,
-                        prompt=prompt,
-                        agent_run_id=agent_run_id,
-                        message_content=final_message_content,
-                        agent_config=agent_config,
-                        metadata=metadata,
-                        memory_enabled=memory_enabled,
-                    )
-                    from core.agents.pipeline.slot_manager import (
-                        increment_thread_count,
-                        increment_project_count,
-                    )
-                    await asyncio.gather(
-                        increment_thread_count(account_id),
-                        increment_project_count(account_id),
-                    )
-                else:
-                    if cache_updated:
-                        await write_user_message_for_existing_thread(thread_id, final_message_content)
-                    await create_agent_run_record(
-                        agent_run_id=agent_run_id,
-                        thread_id=thread_id,
-                        agent_config=agent_config,
-                        effective_model=effective_model,
-                        account_id=account_id,
-                        extra_metadata=metadata,
-                    )
-                
+                if not db_records_already_created:
+                    if is_new_thread:
+                        await create_new_thread_records(
+                            project_id=project_id,
+                            thread_id=thread_id,
+                            account_id=account_id,
+                            prompt=prompt,
+                            agent_run_id=agent_run_id,
+                            message_content=final_message_content,
+                            agent_config=agent_config,
+                            metadata=metadata,
+                            memory_enabled=memory_enabled,
+                        )
+                        from core.agents.pipeline.slot_manager import (
+                            increment_thread_count,
+                            increment_project_count,
+                        )
+                        await asyncio.gather(
+                            increment_thread_count(account_id),
+                            increment_project_count(account_id),
+                        )
+                    else:
+                        if cache_updated:
+                            await write_user_message_for_existing_thread(thread_id, final_message_content)
+                        await create_agent_run_record(
+                            agent_run_id=agent_run_id,
+                            thread_id=thread_id,
+                            agent_config=agent_config,
+                            effective_model=effective_model,
+                            account_id=account_id,
+                            extra_metadata=metadata,
+                        )
                 await create_image_messages(thread_id, image_contexts_to_inject)
                 logger.debug(f"⏱️ [BG] DB writes completed: {(time.time() - db_start)*1000:.1f}ms")
             except Exception as e:
@@ -798,6 +842,7 @@ async def unified_agent_start(
             from core.threads import repo as threads_repo
             thread_data = await threads_repo.get_thread_with_project(thread_id)
             if not thread_data:
+                logger.warning(f"[AGENT_START] Thread not found (existing thread): thread_id={thread_id}")
                 raise HTTPException(status_code=404, detail="Thread not found")
             project_id = thread_data['project_id']
             if thread_data['account_id'] != user_id:
@@ -897,6 +942,7 @@ async def get_agent_runs(thread_id: str, user_id: str = Depends(verify_and_get_u
                 }] if pending.get('agent_run_id') else [],
                 "_pending": True
             }
+        logger.warning(f"[AGENT_RUNS] Thread not found: thread_id={thread_id} (DB + pending)")
         raise HTTPException(status_code=404, detail="Thread not found")
     
     client = await db.client
@@ -946,17 +992,24 @@ async def stream_agent_run(
     stream_key = f"agent_run:{agent_run_id}:stream"
     
     agent_run_data = await get_agent_run_stream_data(agent_run_id)
-    
     if not agent_run_data:
         agent_run_data = await agents_repo.get_agent_run_with_thread(agent_run_id)
-    
+
+    # Mit Fix A wird der Run vor dem 200-Response in DB/Cache geschrieben; ggf. kurze Verzögerung bis sichtbar.
     if not agent_run_data:
-        for attempt in range(15):
-            await asyncio.sleep(0.2)
+        await asyncio.sleep(0.05)
+        agent_run_data = await get_agent_run_stream_data(agent_run_id)
+        if not agent_run_data:
+            agent_run_data = await agents_repo.get_agent_run_with_thread(agent_run_id)
+
+    if not agent_run_data:
+        max_wait_attempts = 50  # ~12.5s total
+        for attempt in range(max_wait_attempts):
+            sleep_time = 0.1 if attempt < 20 else 0.25
+            await asyncio.sleep(sleep_time)
             agent_run_data = await get_agent_run_stream_data(agent_run_id)
             if agent_run_data:
                 break
-
             agent_run_data = await agents_repo.get_agent_run_with_thread(agent_run_id)
             if agent_run_data:
                 break
@@ -967,8 +1020,10 @@ async def stream_agent_run(
                         continue
                 except Exception:
                     pass
-        
+            if attempt in (0, 10, 20, 40) or attempt == max_wait_attempts - 1:
+                logger.debug(f"[STREAM] Waiting for run {agent_run_id} in cache/DB (attempt {attempt + 1}/{max_wait_attempts})")
         if not agent_run_data:
+            logger.warning(f"[STREAM] Run {agent_run_id} not found after {max_wait_attempts} attempts (Redis/DB). Backend nach Code-Änderung neu starten?")
             raise HTTPException(status_code=404, detail="Worker run not found")
     
     thread_id = agent_run_data['thread_id']

@@ -459,6 +459,7 @@ async def get_thread(
                     }] if pending.get('agent_run_id') else [],
                     "_pending": True  # Flag to indicate this is a pending thread
                 }
+            logger.warning(f"[THREADS] Thread not found: thread_id={thread_id} (DB + pending cache)")
             raise HTTPException(status_code=404, detail="Thread not found")
         
         # Verify access for existing threads
@@ -708,6 +709,7 @@ async def get_thread_messages(
         if pending:
             logger.debug(f"Thread {thread_id} is pending, returning empty messages")
             return {"messages": [], "_pending": True}
+        logger.warning(f"[THREADS] Thread not found (messages): thread_id={thread_id} (DB + pending)")
         raise HTTPException(status_code=404, detail="Thread not found")
     
     await verify_and_authorize_thread_access(client, thread_id, user_id)
