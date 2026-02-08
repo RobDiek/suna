@@ -71,6 +71,7 @@ function getEnvironmentMode(): EnvMode {
   const envMode = process.env.NEXT_PUBLIC_ENV_MODE?.toUpperCase();
   switch (envMode) {
     case 'LOCAL':
+    case 'DEV':
       return EnvMode.LOCAL;
     case 'STAGING':
       return EnvMode.STAGING;

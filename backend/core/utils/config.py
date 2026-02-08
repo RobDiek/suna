@@ -565,6 +565,9 @@ class Configuration:
                 continue
                 
             env_val = os.getenv(key)
+            # Strip surrounding quotes (Docker --env-file can pass values with quotes)
+            if isinstance(env_val, str) and len(env_val) >= 2 and env_val[0] == env_val[-1] and env_val[0] in '"\'':
+                env_val = env_val[1:-1]
             
             if env_val is not None:
                 # Convert environment variable to the expected type

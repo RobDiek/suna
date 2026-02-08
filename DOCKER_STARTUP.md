@@ -2,6 +2,8 @@
 
 Complete Docker setup with all environment variables for Backend + Frontend + Redis.
 
+**→ Detaillierte Schritt-für-Schritt-Anleitung (aktueller Stand): [docs/START_BACKEND_AND_FRONTEND.md](docs/START_BACKEND_AND_FRONTEND.md)**
+
 ## Quick Start
 
 ```bash

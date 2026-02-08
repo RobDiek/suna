@@ -72,4 +72,27 @@ export const hasErrorInput = [
 // Import truncateString directly from shared utils to avoid pulling in React hooks
 export { truncateString } from '@agentpress/shared/utils';
 
+/**
+ * Generate a UUID v4. Uses crypto.randomUUID() when available (HTTPS/secure context),
+ * otherwise falls back to crypto.getRandomValues() or Math.random() for older browsers / HTTP.
+ */
+export function safeRandomUUID(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  // Fallback: UUID v4 using getRandomValues when available, else Math.random
+  const hex = (n: number) => (n >>> 0).toString(16).padStart(2, '0');
+  let bytes: Uint8Array | number[];
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+  } else {
+    bytes = Array.from({ length: 16 }, () => Math.floor(Math.random() * 256));
+  }
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const b = (i: number) => hex(bytes[i]!);
+  return `${b(0)}${b(1)}${b(2)}${b(3)}-${b(4)}${b(5)}-${b(6)}${b(7)}-${b(8)}${b(9)}-${b(10)}${b(11)}${b(12)}${b(13)}${b(14)}${b(15)}`;
+}
+
 

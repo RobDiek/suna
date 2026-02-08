@@ -672,6 +672,7 @@
     "orContinueWithEmail": "oder mit E-Mail fortfahren",
     "signInWithEmail": "Mit E-Mail anmelden",
     "createNewAccount": "Neues Konto erstellen",
+    "skipLogin": "Login überspringen",
     "byContinuingYouAgreeSimple": "Durch Fortfahren stimmst du unserer",
     "phoneVerification": {
       "title": "Telefonnummer verifizieren",
